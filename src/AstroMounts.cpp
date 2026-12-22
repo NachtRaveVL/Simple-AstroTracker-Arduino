@@ -118,6 +118,29 @@ SharedPtr<AstroAxisDriver> AstroMount::getAxisDriver(uint8_t axisIndex) const
     return axisIndex == 0 ? _primaryDriver.getObject() : axisIndex == 1 ? _secondaryDriver.getObject() : nullptr;
 }
 
+void AstroMount::suspend()
+{
+    _tracking = false;
+    _parking = false;
+    clearGuideOffset();
+    _mountCoverDriver.stop();
+    _camera.stopObservation();
+
+    for (uint8_t axis = 0; axis < 2; ++axis) {
+        auto driver = getAxisDriver(axis);
+        if (driver) {
+            driver->stop();
+            double positionDegrees = 0.0;
+            if (driver->getPositionDegrees(&positionDegrees)) { setAxisPosition(axis, positionDegrees); }
+        }
+    }
+
+    _primaryAxis.targetDegrees = _primaryAxis.positionDegrees;
+    _secondaryAxis.targetDegrees = _secondaryAxis.positionDegrees;
+    _parked = !_limitHit && isAtParkPosition();
+    _lastUpdate = 0;
+}
+
 void AstroMount::park()
 {
     _tracking = false;

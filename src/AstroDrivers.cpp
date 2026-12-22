@@ -58,7 +58,7 @@ AstroStepDirAxisDriver::AstroStepDirAxisDriver(AstroDigitalPin stepPin,
       _stepsPerDegree(stepsPerDegree > 0.0 ? stepsPerDegree : 1.0),
       _maxStepsPerSecond(maxStepsPerSecond > 0.0 ? maxStepsPerSecond : 1.0),
       _stepRemainder(0.0), _targetDegrees(0.0), _positionSteps(0), _targetSteps(0),
-      _lastUpdate(0), _pulseWidthMicros(pulseWidthMicros ? pulseWidthMicros : 1),
+      _lastUpdate(millis()), _pulseWidthMicros(pulseWidthMicros ? pulseWidthMicros : 1),
       _maxStepsPerUpdate(maxStepsPerUpdate ? maxStepsPerUpdate : 1)
 {
     _stepPin.init();
@@ -77,9 +77,14 @@ int64_t AstroStepDirAxisDriver::degreesToSteps(double degrees) const
 
 void AstroStepDirAxisDriver::setTargetDegrees(double targetDegrees)
 {
+    const bool wasIdle = _targetSteps == _positionSteps;
     _targetDegrees = targetDegrees;
     _targetSteps = degreesToSteps(targetDegrees);
-    if (_targetSteps != _positionSteps) { setEnabled(true); }
+    if (_targetSteps != _positionSteps) {
+        // Time spent idle is not part of the next movement's step allowance.
+        if (wasIdle) { _lastUpdate = millis(); _stepRemainder = 0.0; }
+        setEnabled(true);
+    }
 }
 
 void AstroStepDirAxisDriver::setPositionDegrees(double positionDegrees)
@@ -126,11 +131,6 @@ void AstroStepDirAxisDriver::pulseStep()
 void AstroStepDirAxisDriver::update()
 {
     const millis_t now = millis();
-    if (!_lastUpdate) {
-        _lastUpdate = now;
-        return;
-    }
-
     const millis_t elapsed = now - _lastUpdate;
     _lastUpdate = now;
     if (!elapsed || _targetSteps == _positionSteps) {
@@ -166,6 +166,7 @@ void AstroStepDirAxisDriver::stop()
     _targetSteps = _positionSteps;
     _targetDegrees = (double)_positionSteps / _stepsPerDegree;
     _stepRemainder = 0.0;
+    _lastUpdate = millis();
     setEnabled(false);
 }
 

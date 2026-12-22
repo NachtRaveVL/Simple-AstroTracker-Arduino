@@ -180,24 +180,43 @@ static void testCoverDirectionalAccounting()
     hostAdvanceMillis(1000);
     cover.update();
     // One second in each direction leaves the cover at its original position.
-    assert(std::fabs(cover.getPosition() - 0.5f) < 0.001f);
+    assert(isFPEqual(cover.getPosition(), 0.5f));
+
+    // Stop between cover updates; already completed physical movement must
+    // still be included in the estimate.
+    hostAdvanceMillis(1000);
     cover.stop();
     motor->update();
+    assert(!motor->isEnabled() && isFPEqual(cover.getPosition(), 0.6f));
+
+    // A direction change and a controller suspension must both settle the
+    // preceding movement before discarding the previous command.
+    cover.open();
+    cover.update();
+    motor->update();
+    hostAdvanceMillis(1000);
+    cover.close();
+    assert(isFPEqual(cover.getPosition(), 0.7f));
+    cover.update();
+    motor->update();
+    hostAdvanceMillis(500);
+    controller.suspend();
+    assert(!motor->isEnabled() && isFPEqual(cover.getPosition(), 0.65f));
     hostUseRealMillis();
 }
 
 static void testMeasuredAxisLimit()
 {
     hostSetMillis(500);
-    Astruino controller;
-    controller.init();
-    auto mount = controller.addMount(Astro_MountType_SingleAxis);
     struct State {
         double position;                                    // Reported axis position, in degrees
         int stops;                                          // Number of driver stop requests
 
         State() : position(0.0), stops(0) { ; }
     } state;
+    Astruino controller;
+    controller.init();
+    auto mount = controller.addMount(Astro_MountType_SingleAxis);
     auto driver = controller.addCallbackAxisDriver(
         [](void *, double) {},
         [](void *context) { ++static_cast<State *>(context)->stops; },
@@ -316,8 +335,150 @@ static void testRailSchedulingAndRates()
     hostUseRealMillis();
 }
 
+// Suspending and editing a populated system must release its output allocations.
+static void testControllerLifecycle()
+{
+    hostSetMillis(500);
+    Astruino controller;
+    controller.init();
+    controller.launch();
+    auto a = controller.addCoverMotorRelay(5, 6);
+    auto b = controller.addCoverMotorRelay(7, 8);
+    auto rail = controller.addSimplePowerRail(Astro_RailType_DC12V, 1);
+    assert(a && b && rail);
+    a->setParentRail(rail);
+    b->setParentRail(rail);
+    a->setEnableMode(Astro_EnableMode_InOrder);
+    b->setEnableMode(Astro_EnableMode_InOrder);
+
+    auto active = a->AstroActuator::enableActuator(Astro_DirectionMode_Forward, 1.0f, 100);
+    auto queued = b->AstroActuator::enableActuator(Astro_DirectionMode_Forward, 1.0f, 100);
+    a->update();
+    b->update();
+    assert(a->isEnabled() && !b->isEnabled() && rail->getActiveCount() == 1);
+
+    hostAdvanceMillis(30);
+    controller.suspend();
+    assert(!controller.inOperationalMode());
+    assert(!a->isEnabled() && !b->isEnabled() && rail->getActiveCount() == 0);
+    assert(active.isDone() && !active.isActive() && active.getTimeActive() == 30);
+    assert(queued.isDone() && !queued.isActive() && queued.getTimeActive() == 0);
+    hostAdvanceMillis(1000);
+    controller.launch();
+    a->update();
+    b->update();
+    assert(!a->isEnabled() && !b->isEnabled());
+
+    // Unregister a running actuator while a second actuator is waiting for the rail.
+    active = a->AstroActuator::enableActuator(Astro_DirectionMode_Forward, 1.0f, (millis_t)-1);
+    queued = b->AstroActuator::enableActuator(Astro_DirectionMode_Forward, 1.0f, 100);
+    a->update();
+    b->update();
+    assert(a->isEnabled() && !b->isEnabled());
+    hostAdvanceMillis(20);
+    assert(controller.unregisterObject(a));
+    assert(!controller.objectById(a->getId()));
+    assert(!a->isEnabled() && !active.isActive());
+    b->update();
+    assert(b->isEnabled() && rail->getActiveCount() == 1);
+    hostAdvanceMillis(100);
+    b->update();
+    assert(!b->isEnabled() && rail->getActiveCount() == 0);
+
+    // The same configured actuator can be registered again without resuming
+    // the cancelled request or retaining an old rail allocation.
+    assert(controller.registerObject(a));
+    a->update();
+    assert(!a->isEnabled());
+    auto restarted = a->AstroActuator::enableActuator(Astro_DirectionMode_Forward, 1.0f, 50);
+    a->update();
+    assert(a->isEnabled() && restarted.isActive());
+    hostAdvanceMillis(50);
+    a->update();
+    assert(!a->isEnabled());
+    // Replace the hardware in its original logical slot while retaining the
+    // old object reference for inspection. An explicit rebind must select the
+    // replacement, not just compare the two logical keys.
+    AstroActuatorAttachment attachment;
+    attachment.setObject(a);
+    assert(controller.unregisterObject(a));
+    auto replacement = controller.addCoverMotorRelay(9, 10);
+    assert(replacement && replacement->getKey() == a->getKey());
+    replacement->setEnableMode(Astro_EnableMode_InOrder);
+    attachment.setObject(replacement);
+    assert(attachment.getObject().get() == replacement.get());
+    attachment.setupActivation(Astro_DirectionMode_Forward, 1.0f, 50);
+    attachment.enableActivation();
+    replacement->update();
+    assert(replacement->isEnabled() && !a->isEnabled());
+    hostAdvanceMillis(50);
+    replacement->update();
+    assert(!replacement->isEnabled());
+
+    controller.suspend();
+    hostUseRealMillis();
+}
+
+// Stop an in-progress park, then resume after a long idle interval.
+// Driver motion must be budgeted only from the new movement command.
+static void testMountSuspension()
+{
+    hostSetMillis(500);
+    Astruino controller;
+    controller.init();
+    controller.launch();
+    auto mount = controller.addMount(Astro_MountType_SingleAxis);
+    auto driver = controller.addMountAxisStepper(10, 11, 12, 100.0, 100.0, false, false);
+    assert(mount && driver);
+    mount->setAxisDriver(0, driver);
+    mount->setParkPosition(10.0);
+    mount->unpark();
+    mount->park();
+    mount->update();
+    hostAdvanceMillis(100);
+    mount->update();
+    double position = 0.0;
+    assert(driver->getPositionDegrees(&position));
+    assert(position > 0.0 && position < 10.0 && digitalRead(12) == HIGH);
+
+    controller.suspend();
+    assert(!mount->isParking() && !mount->isTracking());
+    assert(digitalRead(12) == LOW && isFPEqual(driver->getTargetDegrees(), position));
+
+    hostAdvanceMillis(10000);
+    controller.launch();
+    mount->park();
+    mount->update();
+    double restartedPosition = 0.0;
+    assert(driver->getPositionDegrees(&restartedPosition));
+    assert(isFPEqual(restartedPosition, position));
+    hostAdvanceMillis(100);
+    mount->update();
+    assert(driver->getPositionDegrees(&restartedPosition));
+    assert(isFPEqual(restartedPosition, position + 0.1) && digitalRead(12) == HIGH);
+    assert(controller.unregisterObject(mount));
+    assert(!mount->isParking() && digitalRead(12) == LOW);
+
+    // The ordinary 32-bit millisecond rollover must not reset a live step budget.
+    hostSetMillis(UINT32_MAX - 49);
+    driver->setPositionDegrees(0.0);
+    driver->setTargetDegrees(10.0);
+    hostAdvanceMillis(50);
+    driver->update();
+    assert(driver->getPositionDegrees(&position) && isFPEqual(position, 0.05));
+    hostAdvanceMillis(100);
+    driver->update();
+    assert(driver->getPositionDegrees(&position) && isFPEqual(position, 0.15));
+    driver->stop();
+
+    controller.suspend();
+    hostUseRealMillis();
+}
+
 int main()
 {
+    testControllerLifecycle();
+    testMountSuspension();
     testRailSchedulingAndRates();
     testCoverDirectionalAccounting();
     testMeasuredAxisLimit();

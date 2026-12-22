@@ -16,19 +16,20 @@ AstroCover::AstroCover(AstroObjInterface *parent)
 void AstroCover::open()
 {
     if (_faulted) { return; }
-    if (!isFPEqual(_target, 1.0f)) { _travelElapsed = 0.0; _lastUpdate = millis(); resetDriveSample(); }
+    if (!isFPEqual(_target, 1.0f)) { settleTravel(); _travelElapsed = 0.0; }
     _target = 1.0f;
 }
 
 void AstroCover::close()
 {
     if (_faulted) { return; }
-    if (!isFPEqual(_target, 0.0f)) { _travelElapsed = 0.0; _lastUpdate = millis(); resetDriveSample(); }
+    if (!isFPEqual(_target, 0.0f)) { settleTravel(); _travelElapsed = 0.0; }
     _target = 0.0f;
 }
 
 void AstroCover::stop()
 {
+    settleTravel();
     _target = _position;
     _travelElapsed = 0.0;
     applyActuatorPower(0.0f);
@@ -106,11 +107,8 @@ void AstroCover::resetDriveSample()
     _lastReverseTime = actuator ? actuator->getDriveTime(false) : 0;
 }
 
-void AstroCover::update()
+double AstroCover::sampleDriveSeconds(double elapsedSeconds)
 {
-    const millis_t now = millis();
-    const double elapsedSeconds = (double)(now - _lastUpdate) / 1000.0;
-    _lastUpdate = now;
     // Sample the actual output before issuing another request. A queued
     // handle does not imply movement, nor does an opposing drive.
     double driveSeconds = 0.0;
@@ -124,6 +122,35 @@ void AstroCover::update()
         _lastForwardTime = forward;
         _lastReverseTime = reverse;
     } else { resetDriveSample(); }
+    return driveSeconds;
+}
+
+void AstroCover::advancePosition(double movementSeconds)
+{
+    if (_travelRate < 0.0f || isFPEqual(_travelRate, 0.0f) || isFPEqual(movementSeconds, 0.0)) { return; }
+    const float step = _travelRate * movementSeconds;
+    _position = constrain(_position + step, 0.0f, 1.0f);
+}
+
+void AstroCover::settleTravel()
+{
+    // Account for movement between update calls before changing the command.
+    const millis_t now = millis();
+    const double elapsedSeconds = (double)(now - _lastUpdate) / 1000.0;
+    _lastUpdate = now;
+    const double driveSeconds = sampleDriveSeconds(elapsedSeconds);
+    if (isMoving()) {
+        const float direction = _target > _position ? 1.0f : -1.0f;
+        advancePosition(_actuator.isSet() ? driveSeconds : elapsedSeconds * direction);
+    }
+}
+
+void AstroCover::update()
+{
+    const millis_t now = millis();
+    const double elapsedSeconds = (double)(now - _lastUpdate) / 1000.0;
+    _lastUpdate = now;
+    const double driveSeconds = sampleDriveSeconds(elapsedSeconds);
 
     bool openLimit = false;
     bool closedLimit = false;
@@ -164,10 +191,7 @@ void AstroCover::update()
 
     const double movementSeconds = _actuator.isSet() ? driveSeconds : elapsedSeconds * direction;
     applyActuatorPower(direction);
-    if (_travelRate < 0.0f || isFPEqual(_travelRate, 0.0f) || isFPEqual(movementSeconds, 0.0)) { return; }
-
-    const float step = _travelRate * movementSeconds;
-    _position = constrain(_position + step, 0.0f, 1.0f);
+    advancePosition(movementSeconds);
 
     if (isFPEqual(_target, _position)) {
         _position = _target;

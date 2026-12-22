@@ -75,6 +75,9 @@ public:
     inline SharedPtr<AstroTrigger> getStormingTrigger() { return _stormingTrigger.getObject(); }
     inline AstroTriggerAttachment &getStormingTriggerAttachment() { return _stormingTrigger; }
 
+    // Stops current axis motion and observation without changing the park target.
+    void suspend();
+
     virtual void park() override;
     virtual void unpark() override;
     inline virtual void stow() override { park(); }

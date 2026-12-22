@@ -35,6 +35,9 @@ public:
 
     virtual void update() override;
 
+    // Cancels all active and queued activations and stops the output immediately.
+    void cancelActivations();
+
     virtual bool getCanEnable() override;
     virtual float getDriveIntensity() const override { return _power; }
     virtual bool isEnabled(float tolerance = 0.0f) const override { return _enabled && fabsf(_power) >= tolerance - FLT_EPSILON; }
@@ -80,6 +83,7 @@ protected:
     virtual void _enableActuator(float intensity = 1.0f) override;
     virtual void _disableActuator() override;
     virtual void handleActivation();
+    void sampleDriveTime(millis_t time);
 
     friend struct AstroActivationHandle;
 };

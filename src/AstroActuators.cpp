@@ -126,12 +126,36 @@ millis_t AstroActuator::getDriveTime(bool forward) const
     return (forward ? _forwardDriveTime : _reverseDriveTime) + (driving ? millis() - _driveSampleTime : 0);
 }
 
+void AstroActuator::cancelActivations()
+{
+    sampleDriveTime(millis());
+
+    // Release requests while accounting for the time already spent on each.
+    while (_handles.size()) {
+        auto handleIter = _handles.end() - 1;
+        auto handle = *handleIter;
+        if (handle && handle->actuator.get() == this) {
+            handle->unset();
+            handle->activation.duration = 0;
+        } else {
+            _handles.erase(handleIter);
+        }
+    }
+
+    _needsUpdate = false;
+    if (_enabled) { _disableActuator(); }
+}
+
+void AstroActuator::sampleDriveTime(millis_t time)
+{
+    if (_enabled && _power > FLT_EPSILON) { _forwardDriveTime += time - _driveSampleTime; }
+    else if (_enabled && _power < -FLT_EPSILON) { _reverseDriveTime += time - _driveSampleTime; }
+    _driveSampleTime = time;
+}
+
 void AstroActuator::update()
 {
-    const millis_t driveNow = millis();
-    if (_enabled && _power > FLT_EPSILON) { _forwardDriveTime += driveNow - _driveSampleTime; }
-    else if (_enabled && _power < -FLT_EPSILON) { _reverseDriveTime += driveNow - _driveSampleTime; }
-    _driveSampleTime = driveNow;
+    sampleDriveTime(millis());
     AstroObject::update();
 
     _parentRail.resolve();

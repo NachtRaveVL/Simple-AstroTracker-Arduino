@@ -61,6 +61,9 @@ protected:
     const AstroActuator *_sampledActuator;                  // Last sampled actuator (weak)
 
     void resetDriveSample();
+    double sampleDriveSeconds(double elapsedSeconds);
+    void settleTravel();
+    void advancePosition(double movementSeconds);
     bool pollLimitSensor(AstroSensorAttachment &sensor, bool *activeOut);
     void applyActuatorPower(float power);
 };
