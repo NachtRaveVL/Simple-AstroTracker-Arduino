@@ -155,8 +155,8 @@ void AstroSensor::update()
 
 void AstroSensor::yieldForMeasurement(millis_t timeout)
 {
-    const millis_t stopTime = millis() + timeout;
-    while (isTakingMeasurement() && stopTime - millis() > 0) { yield(); }
+    const millis_t start = millis();
+    while (isTakingMeasurement() && millis() - start < timeout) { yield(); }
 }
 
 void AstroSensor::finishMeasurement(const AstroSingleMeasurement &measurement)

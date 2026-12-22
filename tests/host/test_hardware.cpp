@@ -1,4 +1,6 @@
 #include "Astruino.h"
+#include <cassert>
+#include <cmath>
 #include <chrono>
 #include <cstdlib>
 #include <iostream>
@@ -12,8 +14,92 @@ static void check(bool condition, const char *message)
     }
 }
 
+
+// A manually advanced 32-bit Arduino clock makes boundary cases exact and repeatable.
+static void testActivationAccounting()
+{
+    hostSetMillis(500);
+    Astruino controller;
+    controller.init();
+    auto actuator = controller.addCoverMotorRelay(12, 13);
+    assert(actuator);
+    actuator->setEnableMode(Astro_EnableMode_InOrder);
+    AstroActivationHandle handle = actuator->enableActuator(Astro_DirectionMode_Forward, 1.0f, (millis_t)-1, true);
+    actuator->update();
+    assert(handle.isActive());
+    hostAdvanceMillis(100);
+    actuator->update();
+    assert(handle.getTimeActive() == 100);
+    hostAdvanceMillis(50);
+    actuator->update();
+    assert(handle.getTimeActive() == 150);
+    handle.unset();
+    actuator->update();
+    hostAdvanceMillis(300);
+    actuator->update();
+    assert(handle.getTimeActive() == 150);
+    assert(!actuator->isEnabled());
+
+    hostSetMillis(UINT32_MAX - 49);
+    AstroActivationHandle timed = actuator->enableActuator(Astro_DirectionMode_Forward, 1.0f, 100, true);
+    actuator->update();
+    hostAdvanceMillis(80); // rollover
+    actuator->update();
+    assert(timed.getTimeLeft() == 20);
+    hostAdvanceMillis(20); // exact expiry
+    actuator->update();
+    assert(timed.isDone() && !timed.isActive());
+    assert(timed.getTimeActive() == 100);
+    assert(!actuator->isEnabled());
+    hostUseRealMillis();
+}
+
+static void testMeasurementTimeout()
+{
+    struct BusySensor : public AstroValueSensor {
+        BusySensor() : AstroValueSensor(Astro_SensorType_Temperature) { _isTakingMeasure = true; }
+    } sensor;
+    hostSetMillis(UINT32_MAX - 1);
+    // yield() advances by 2 ms, deliberately missing the 3 ms deadline.
+    sensor.yieldForMeasurement(3);
+    assert(millis() == 2);
+    hostUseRealMillis();
+}
+
+static void testCoverIdleAccounting()
+{
+    hostSetMillis(500);
+    Astruino controller;
+    controller.init();
+    auto mount = controller.addMount(Astro_MountType_Equatorial);
+    auto motor = controller.addCoverMotorRelay(8, 9);
+    assert(mount && motor);
+    auto &cover = mount->getMountCover();
+    cover.setActuator(motor);
+    cover.setPosition(0.1f);
+    cover.setTravelRate(0.1f);
+    cover.setTravelTimeout(5.0);
+    hostAdvanceMillis(10000); // idle before the new request
+    cover.open();
+    cover.update();
+    assert(!cover.isFaulted() && std::fabs(cover.getPosition() - 0.1f) < 0.001f);
+    motor->update();
+    hostAdvanceMillis(1000);
+    cover.update();
+    assert(std::fabs(cover.getPosition() - 0.2f) < 0.001f);
+    cover.stop();
+    motor->update();
+    hostAdvanceMillis(1000);
+    cover.update();
+    assert(std::fabs(cover.getPosition() - 0.2f) < 0.001f);
+    hostUseRealMillis();
+}
 int main()
 {
+    testActivationAccounting();
+    testCoverIdleAccounting();
+    testMeasurementTimeout();
+
     AstroValueSensor temperature(Astro_SensorType_Temperature,
                                  Astro_UnitsType_Raw_1, 0, 0.5);
     AstroCalibrationData temperatureCalibration(temperature.getId(), Astro_UnitsType_Temperature_Celsius);
