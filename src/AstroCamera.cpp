@@ -9,20 +9,20 @@ AstroCover::AstroCover(AstroObjInterface *parent)
     : AstroSubObject(parent), _position(0.0f), _target(0.0f), _travelRate(ASTRO_COVER_TRAVEL_RATE),
       _travelTimeout(ASTRO_COVER_TRAVEL_TIMEOUT_SECS), _travelElapsed(0.0),
       _openLimitActive(false), _closedLimitActive(false), _faulted(false),
-      _actuator(parent ? parent : this), _openSensor(parent ? parent : this), _closedSensor(parent ? parent : this), _lastUpdate(millis())
+      _actuator(parent ? parent : this), _openSensor(parent ? parent : this), _closedSensor(parent ? parent : this), _lastUpdate(millis()), _lastActuatorTime(0)
 { ; }
 
 void AstroCover::open()
 {
     if (_faulted) { return; }
-    if (!isFPEqual(_target, 1.0f)) { _travelElapsed = 0.0; _lastUpdate = millis(); }
+    if (!isFPEqual(_target, 1.0f)) { _travelElapsed = 0.0; _lastUpdate = millis(); _lastActuatorTime = _actuator.getTimeActive(); }
     _target = 1.0f;
 }
 
 void AstroCover::close()
 {
     if (_faulted) { return; }
-    if (!isFPEqual(_target, 0.0f)) { _travelElapsed = 0.0; _lastUpdate = millis(); }
+    if (!isFPEqual(_target, 0.0f)) { _travelElapsed = 0.0; _lastUpdate = millis(); _lastActuatorTime = _actuator.getTimeActive(); }
     _target = 0.0f;
 }
 
@@ -100,6 +100,11 @@ void AstroCover::update()
     const millis_t now = millis();
     const double elapsedSeconds = (double)(now - _lastUpdate) / 1000.0;
     _lastUpdate = now;
+    // Sample the handle before issuing a new command: queued or unpowered time
+    // is not movement. Keep wall time separately for the safety timeout.
+    const millis_t actuatorTime = _actuator.getTimeActive();
+    const millis_t activeDelta = actuatorTime - _lastActuatorTime;
+    _lastActuatorTime = actuatorTime;
 
     bool openLimit = false;
     bool closedLimit = false;
@@ -138,10 +143,19 @@ void AstroCover::update()
         return;
     }
 
+    double movementSeconds = elapsedSeconds;
+    if (_actuator.isSet()) {
+        const float drive = _actuator.getActiveDriveIntensity();
+        // Do not credit another request's opposite drive or a preceding cover
+        // command. An off output can still have accrued drive before stopping.
+        movementSeconds = isFPEqual(_actuator.getSetupDriveIntensity(), direction) &&
+                          drive * direction >= -FLT_EPSILON
+            ? min(elapsedSeconds, (double)activeDelta / 1000.0) : 0.0;
+    }
     applyActuatorPower(direction);
-    if (_travelRate <= 0.0f || elapsedSeconds <= 0.0) { return; }
+    if (_travelRate <= 0.0f || movementSeconds <= 0.0) { return; }
 
-    const float step = _travelRate * elapsedSeconds;
+    const float step = _travelRate * movementSeconds;
     if (direction > 0.0f) { _position = min(_target, _position + step); }
     else { _position = max(_target, _position - step); }
 

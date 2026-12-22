@@ -51,6 +51,43 @@ static void testActivationAccounting()
     assert(timed.isDone() && !timed.isActive());
     assert(timed.getTimeActive() == 100);
     assert(!actuator->isEnabled());
+
+    // A timed dwell at the head of a serial queue holds the output off, then releases it.
+    hostSetMillis(UINT32_MAX - 49);
+    auto dwell = actuator->AstroActuator::enableActuator(Astro_DirectionMode_Stop, 0.0f, 100, true);
+    auto queued = actuator->AstroActuator::enableActuator(Astro_DirectionMode_Forward, 1.0f, 100, true);
+    actuator->update();
+    assert(dwell.isActive() && !actuator->isEnabled() && !queued.isActive());
+    hostAdvanceMillis(80);
+    actuator->update();
+    assert(dwell.getTimeLeft() == 20 && queued.getTimeLeft() == 100 && !actuator->isEnabled());
+    hostAdvanceMillis(20);
+    actuator->update();
+    assert(dwell.isDone() && dwell.getTimeActive() == 100 && !dwell.isActive());
+    assert(queued.isActive() && queued.getTimeLeft() == 100 && actuator->isEnabled());
+
+    // A timed stop can also override an already-energized output.
+    actuator->setEnableMode(Astro_EnableMode_Lowest);
+    hostAdvanceMillis(25);
+    auto pause = actuator->AstroActuator::enableActuator(Astro_DirectionMode_Stop, 0.0f, 50, true);
+    actuator->update();
+    assert(pause.isActive() && !queued.isActive() && !actuator->isEnabled());
+    hostAdvanceMillis(50);
+    actuator->update();
+    assert(pause.isDone() && pause.getTimeActive() == 50);
+    assert(queued.isActive() && queued.getTimeLeft() == 75 && actuator->isEnabled());
+    hostAdvanceMillis(75);
+    actuator->update();
+    assert(queued.isDone() && queued.getTimeActive() == 100 && !actuator->isEnabled());
+
+    // An inactive zero-duration request must not stall a nonzero request.
+    auto zero = actuator->AstroActuator::enableActuator(Astro_DirectionMode_Stop, 0.0f, 0, true);
+    auto next = actuator->AstroActuator::enableActuator(Astro_DirectionMode_Forward, 1.0f, 10, true);
+    actuator->update();
+    assert(zero.isDone() && !zero.isActive() && next.isActive() && actuator->isEnabled());
+    hostAdvanceMillis(10);
+    actuator->update();
+    assert(next.isDone() && !actuator->isEnabled());
     hostUseRealMillis();
 }
 
@@ -81,17 +118,41 @@ static void testCoverIdleAccounting()
     cover.setTravelTimeout(5.0);
     hostAdvanceMillis(10000); // idle before the new request
     cover.open();
+    hostAdvanceMillis(1000); // command requested, but not yet submitted
     cover.update();
-    assert(!cover.isFaulted() && std::fabs(cover.getPosition() - 0.1f) < 0.001f);
+    assert(!motor->isEnabled() && !cover.isFaulted() && std::fabs(cover.getPosition() - 0.1f) < 0.001f);
+    hostAdvanceMillis(500); // submitted, but not yet energized
     motor->update();
     hostAdvanceMillis(1000);
     cover.update();
     assert(std::fabs(cover.getPosition() - 0.2f) < 0.001f);
+    // A competing stop request suspends cover travel; the safety timeout still runs.
+    motor->setEnableMode(Astro_EnableMode_Lowest);
+    auto pause = motor->enableActuator(Astro_DirectionMode_Stop, 0.0f, 500, true);
+    motor->update();
+    hostAdvanceMillis(300);
+    cover.update();
+    assert(!motor->isEnabled() && std::fabs(cover.getPosition() - 0.2f) < 0.001f);
+    hostAdvanceMillis(200);
+    motor->update();
+    assert(pause.isDone() && motor->isEnabled());
+    hostAdvanceMillis(1000);
+    cover.update();
+    assert(std::fabs(cover.getPosition() - 0.3f) < 0.001f);
     cover.stop();
     motor->update();
     hostAdvanceMillis(1000);
     cover.update();
-    assert(std::fabs(cover.getPosition() - 0.2f) < 0.001f);
+    assert(std::fabs(cover.getPosition() - 0.3f) < 0.001f);
+    // A stalled output must fault on wall time, without reporting phantom travel.
+    auto hold = motor->enableActuator(Astro_DirectionMode_Stop, 0.0f, (millis_t)-1, true);
+    motor->update();
+    cover.open();
+    cover.update();
+    motor->update();
+    hostAdvanceMillis(5000);
+    cover.update();
+    assert(cover.isFaulted() && !motor->isEnabled() && std::fabs(cover.getPosition() - 0.3f) < 0.001f);
     hostUseRealMillis();
 }
 int main()

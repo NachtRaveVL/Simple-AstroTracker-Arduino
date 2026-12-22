@@ -56,6 +56,7 @@ protected:
     AstroSensorAttachment _openSensor;                      // Optional open-limit sensor attachment
     AstroSensorAttachment _closedSensor;                    // Optional closed-limit sensor attachment
     millis_t _lastUpdate;                                   // Last update time, in milliseconds
+    millis_t _lastActuatorTime;                             // Last sampled cumulative activation time
 
     bool pollLimitSensor(AstroSensorAttachment &sensor, bool *activeOut);
     void applyActuatorPower(float power);

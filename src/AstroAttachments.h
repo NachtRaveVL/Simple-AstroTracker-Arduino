@@ -214,7 +214,8 @@ public:
 
     void setUpdateSlot(const Slot<AstroActuatorAttachment *> &updateSlot);
     inline void setUpdateFunction(void (*updateFunctionPtr)(AstroActuatorAttachment *)) { setUpdateSlot(FunctionSlot<AstroActuatorAttachment *>(updateFunctionPtr)); }
-    template<class U> inline void setUpdateMethod(void (U::*updateMethodPtr)(AstroActivationHandle *), U *updateClassInst = nullptr) { setUpdateSlot(MethodSlot<U,AstroActuatorAttachment *>(updateClassInst ? updateClassInst : reinterpret_cast<U *>(_parent), updateMethodPtr)); }
+    template<class U> inline void setUpdateMethod(void (U::*updateMethodPtr)(AstroActuatorAttachment *), U *updateClassInst) { if (updateClassInst) { setUpdateSlot(MethodSlot<U,AstroActuatorAttachment *>(updateClassInst, updateMethodPtr)); } }
+    template<class U> inline void setUpdateMethod(void (U::*updateMethodPtr)(AstroActuatorAttachment *)) { setUpdateMethod(updateMethodPtr, static_cast<U *>(_parent)); }
     const Slot<AstroActuatorAttachment *> *getUpdateSlot() const { return _updateSlot; }
 
     inline const AstroActivationHandle &getActivationHandle() const { return _actHandle; }
