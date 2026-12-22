@@ -9,20 +9,20 @@ AstroCover::AstroCover(AstroObjInterface *parent)
     : AstroSubObject(parent), _position(0.0f), _target(0.0f), _travelRate(ASTRO_COVER_TRAVEL_RATE),
       _travelTimeout(ASTRO_COVER_TRAVEL_TIMEOUT_SECS), _travelElapsed(0.0),
       _openLimitActive(false), _closedLimitActive(false), _faulted(false),
-      _actuator(parent ? parent : this), _openSensor(parent ? parent : this), _closedSensor(parent ? parent : this), _lastUpdate(nzMillis())
+      _actuator(parent ? parent : this), _openSensor(parent ? parent : this), _closedSensor(parent ? parent : this), _lastUpdate(millis())
 { ; }
 
 void AstroCover::open()
 {
     if (_faulted) { return; }
-    if (!isFPEqual(_target, 1.0f)) { _travelElapsed = 0.0; }
+    if (!isFPEqual(_target, 1.0f)) { _travelElapsed = 0.0; _lastUpdate = millis(); }
     _target = 1.0f;
 }
 
 void AstroCover::close()
 {
     if (_faulted) { return; }
-    if (!isFPEqual(_target, 0.0f)) { _travelElapsed = 0.0; }
+    if (!isFPEqual(_target, 0.0f)) { _travelElapsed = 0.0; _lastUpdate = millis(); }
     _target = 0.0f;
 }
 
@@ -54,7 +54,7 @@ void AstroCover::clearFault()
 {
     _faulted = false;
     _travelElapsed = 0.0;
-    _lastUpdate = nzMillis();
+    _lastUpdate = millis();
 }
 
 bool AstroCover::isOpen() const
@@ -97,8 +97,8 @@ void AstroCover::applyActuatorPower(float power)
 
 void AstroCover::update()
 {
-    const millis_t now = nzMillis();
-    const double elapsedSeconds = _lastUpdate ? (double)(now - _lastUpdate) / 1000.0 : 0.0;
+    const millis_t now = millis();
+    const double elapsedSeconds = (double)(now - _lastUpdate) / 1000.0;
     _lastUpdate = now;
 
     bool openLimit = false;

@@ -257,6 +257,11 @@ void AstroActuator::update()
         }
 
         _enableActuator(drivingIntensity);
+        if (!_enabled) {
+            for (auto handleIter = _handles.begin(); handleIter != _handles.end(); ++handleIter) {
+                (*handleIter)->checkTime = 0;
+            }
+        }
     }
     _needsUpdate = false;
 }
