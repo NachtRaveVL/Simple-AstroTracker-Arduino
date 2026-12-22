@@ -18,6 +18,7 @@ class AstroTriggerAttachment;
 #include "AstroObject.h"
 #include "AstroMeasurements.h"
 #include "AstroActivation.h"
+#include <math.h>
 
 // Delay/Dynamic Loaded/Linked Object Reference
 // Simple class for delay loading objects that get references to others during object
@@ -179,13 +180,18 @@ public:
     AstroActuatorAttachment(const AstroActuatorAttachment &attachment);
     AstroActuatorAttachment &operator=(const AstroActuatorAttachment &attachment);
     virtual ~AstroActuatorAttachment();
+    virtual void attachObject() override;
+    virtual void detachObject() override;
 
     // Updates with actuator activation handle. Does not call actuator's update() (handled by system).
     virtual void updateIfNeeded(bool poll = false) override;
 
     // A rate multiplier is used to adjust either the intensity or duration of activations,
     // which depends on whenever they operate in binary mode (on/off) or variably (ranged).
-    inline void setRateMultiplier(float rateMultiplier) { if (!isFPEqual(_rateMultiplier, rateMultiplier)) { _rateMultiplier = rateMultiplier; applySetup(); } }
+    inline void setRateMultiplier(float rateMultiplier) {
+        if (!isfinite(rateMultiplier) || rateMultiplier < 0.0f || isFPEqual(rateMultiplier, 0.0f)) { rateMultiplier = 0.0f; }
+        if (!isFPEqual(_rateMultiplier, rateMultiplier)) { _rateMultiplier = rateMultiplier; applySetup(); }
+    }
     inline float getRateMultiplier() const { return _rateMultiplier; }
 
     // Activations are set up first by calling one of these methods. This configures the
@@ -253,6 +259,7 @@ class AstroSensorAttachment : public AstroSignalAttachment<const AstroMeasuremen
 public:
     AstroSensorAttachment(AstroObjInterface *parent = nullptr, aposi_t subIndex = 0, uint8_t measurementRow = 0);
     AstroSensorAttachment(const AstroSensorAttachment &attachment);
+    AstroSensorAttachment &operator=(const AstroSensorAttachment &attachment);
     virtual ~AstroSensorAttachment();
 
     virtual void attachObject() override;

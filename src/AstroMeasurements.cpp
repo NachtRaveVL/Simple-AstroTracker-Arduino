@@ -31,7 +31,7 @@ AstroMeasurement *newMeasurementObjectFromSubData(const AstroMeasurementData *da
 
 float getMeasurementValue(const AstroMeasurement *measurement, uint8_t measurementRow, float binScale)
 {
-    if (measurement) {
+    if (measurement && measurementRow < getMeasurementRowCount(measurement)) {
         switch (measurement->type) {
             case AstroMeasurement::Binary:
                 return ((AstroBinaryMeasurement *)measurement)->state ? binScale : 0.0f;
@@ -49,7 +49,7 @@ float getMeasurementValue(const AstroMeasurement *measurement, uint8_t measureme
 
 Astro_UnitsType getMeasurementUnits(const AstroMeasurement *measurement, uint8_t measurementRow, Astro_UnitsType binUnits)
 {
-    if (measurement) {
+    if (measurement && measurementRow < getMeasurementRowCount(measurement)) {
         switch (measurement->type) {
             case AstroMeasurement::Binary:
                 return binUnits;
@@ -67,12 +67,19 @@ Astro_UnitsType getMeasurementUnits(const AstroMeasurement *measurement, uint8_t
 
 uint8_t getMeasurementRowCount(const AstroMeasurement *measurement)
 {
-    return measurement ? max(1, (int)(measurement->type)) : 0;
+    if (!measurement) { return 0; }
+    switch (measurement->type) {
+        case AstroMeasurement::Binary:
+        case AstroMeasurement::Single: return 1;
+        case AstroMeasurement::Double: return 2;
+        case AstroMeasurement::Triple: return 3;
+        default: return 0;
+    }
 }
 
 AstroSingleMeasurement getAsSingleMeasurement(const AstroMeasurement *measurement, uint8_t measurementRow, float binScale, Astro_UnitsType binUnits)
 {
-    if (measurement) {
+    if (measurement && measurementRow < getMeasurementRowCount(measurement)) {
         switch (measurement->type) {
             case AstroMeasurement::Binary:
                 return ((AstroBinaryMeasurement *)measurement)->getAsSingleMeasurement(binScale, binUnits);

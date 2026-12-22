@@ -62,7 +62,9 @@ SharedPtr<AstroObjInterface> AstroDLinkObject::resolveObject()
 {
     if (_obj || !isSet()) { return _obj; }
     if (Astruino::_activeInstance) {
-        _obj = static_pointer_cast<AstroObjInterface>(Astruino::_activeInstance->_objects[_key]);
+        auto &objects = Astruino::_activeInstance->_objects;
+        auto found = objects.find(_key);
+        if (found != objects.end()) { _obj = static_pointer_cast<AstroObjInterface>(found->second); }
     }
     if (_obj && _keyStr) {
         free((void *)_keyStr); _keyStr = nullptr;
@@ -215,24 +217,35 @@ void AstroActuatorAttachment::setUpdateSlot(const Slot<AstroActuatorAttachment *
 
 void AstroActuatorAttachment::applySetup()
 {
-    if (_actSetup.isValid()) {
-        _actHandle.activation.direction = _actSetup.direction;
-        _actHandle.activation.flags = _actSetup.flags;
-
+    if (!_actSetup.isValid()) { return; }
+    auto activation = _actSetup;
+    if (isFPEqual(_rateMultiplier, 0.0f)) {
+        activation.duration = 0;
+        activation.intensity = 0.0f;
+    } else if (!isFPEqual(_rateMultiplier, 1.0f)) {
         if (resolve() && (get()->classType == AstroActuator::Digital || get()->classType == AstroActuator::RelayMotor)) {
-            _actHandle.activation.intensity = _actSetup.intensity;
             if (!_actSetup.isUntimed()) {
-                _actHandle.activation.duration = _actSetup.duration * _rateMultiplier;
-            } else {
-                _actHandle.activation.duration = _actSetup.duration;
+                const double scaled = (double)_actSetup.duration * _rateMultiplier;
+                const millis_t maxFinite = (millis_t)-2;
+                activation.duration = scaled >= (double)maxFinite ? maxFinite : (millis_t)scaled;
             }
         } else {
-            _actHandle.activation.intensity = _actSetup.intensity * _rateMultiplier;
-            _actHandle.activation.duration = _actSetup.duration;
+            activation.intensity = constrain(_actSetup.intensity * _rateMultiplier, 0.0f, 1.0f);
         }
-
-        if (isActivated() && resolve()) { get()->setNeedsUpdate(); }
     }
+    _actHandle = activation;
+}
+
+void AstroActuatorAttachment::attachObject()
+{
+    AstroSignalAttachment<AstroActuator *, ASTRO_ACTUATOR_SIGNAL_SLOTS>::attachObject();
+    applySetup();
+}
+
+void AstroActuatorAttachment::detachObject()
+{
+    _actHandle.unset();
+    AstroSignalAttachment<AstroActuator *, ASTRO_ACTUATOR_SIGNAL_SLOTS>::detachObject();
 }
 
 
@@ -244,11 +257,39 @@ AstroSensorAttachment::AstroSensorAttachment(AstroObjInterface *parent, aposi_t 
 }
 
 AstroSensorAttachment::AstroSensorAttachment(const AstroSensorAttachment &attachment)
-    : AstroSignalAttachment<const AstroMeasurement *, ASTRO_SENSOR_SIGNAL_SLOTS>(attachment),
-      _measurement(attachment._measurement), _measurementRow(attachment._measurementRow),
-      _convertParam(attachment._convertParam), _needsMeasurement(attachment._needsMeasurement)
+    : AstroSensorAttachment(attachment._parent, attachment._subIndex, attachment._measurementRow)
 {
-    setHandleSlot(*attachment._handleSlot);
+    _measurement = attachment._measurement;
+    _convertParam = attachment._convertParam;
+    _needsMeasurement = attachment._needsMeasurement;
+    MethodSlot<AstroSensorAttachment, const AstroMeasurement *> originalDefault(
+        const_cast<AstroSensorAttachment *>(&attachment), &AstroSensorAttachment::handleMeasurement);
+    if (attachment._handleSlot && !originalDefault.operator==(attachment._handleSlot)) {
+        setHandleSlot(*attachment._handleSlot);
+    }
+    initObject(attachment._obj);
+}
+
+AstroSensorAttachment &AstroSensorAttachment::operator=(const AstroSensorAttachment &attachment)
+{
+    if (this != &attachment) {
+        setObject(static_cast<const AstroObjInterface *>(nullptr));
+        setParent(attachment._parent);
+        setParentSubIndex(attachment._subIndex);
+        _measurement = attachment._measurement;
+        _measurementRow = attachment._measurementRow;
+        _convertParam = attachment._convertParam;
+        _needsMeasurement = attachment._needsMeasurement;
+        MethodSlot<AstroSensorAttachment, const AstroMeasurement *> originalDefault(
+            const_cast<AstroSensorAttachment *>(&attachment), &AstroSensorAttachment::handleMeasurement);
+        if (attachment._handleSlot && !originalDefault.operator==(attachment._handleSlot)) {
+            setHandleSlot(*attachment._handleSlot);
+        } else {
+            setHandleMethod(&AstroSensorAttachment::handleMeasurement, this);
+        }
+        initObject(attachment._obj);
+    }
+    return *this;
 }
 
 AstroSensorAttachment::~AstroSensorAttachment()
@@ -311,7 +352,8 @@ void AstroSensorAttachment::setMeasurementUnits(Astro_UnitsType units, float con
 void AstroSensorAttachment::handleMeasurement(const AstroMeasurement *measurement)
 {
     if (measurement && measurement->frame) {
-        setMeasurement(getAsSingleMeasurement(measurement, _measurementRow));
+        auto sample = getAsSingleMeasurement(measurement, _measurementRow);
+        if (sample.isSet()) { setMeasurement(sample); }
     }
 }
 

@@ -58,8 +58,12 @@ struct AstroActivationHandle {
     AstroActivationHandle(const AstroActivationHandle &handle);
     ~AstroActivationHandle();
     AstroActivationHandle &operator=(SharedPtr<AstroActuator> actuator);
-    inline AstroActivationHandle &operator=(const AstroActivation &activationIn) { activation = activationIn; return *this; }
-    inline AstroActivationHandle &operator=(const AstroActivationHandle &handle) { activation = handle.activation; return operator=(handle.actuator); }
+    AstroActivationHandle &operator=(const AstroActivation &activationIn);
+    inline AstroActivationHandle &operator=(const AstroActivationHandle &handle) {
+        if (this == &handle) { return *this; }
+        if (actuator == handle.actuator) { return operator=(handle.activation); }
+        unset(); activation = handle.activation; return operator=(handle.actuator);
+    }
 
     // Disconnects activation from an actuator (removes handle reference from actuator)
     void unset();

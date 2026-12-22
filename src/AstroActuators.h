@@ -55,17 +55,24 @@ public:
     inline void setNeedsUpdate() { _needsUpdate = true; }
     inline bool needsUpdate() const { return _needsUpdate; }
 
+    // Gets cumulative time for which the physical output has driven in the specified direction.
+    millis_t getDriveTime(bool forward) const;
+
 protected:
     bool _enabled;                                          // Enabled state flag
     Astro_ActuatorType _actuatorType;                        // Actuator type
     Astro_EnableMode _enableMode;                            // Activation combination mode
     float _power;                                            // Current normalized output power
+    millis_t _forwardDriveTime;                             // Cumulative forward drive time, in milliseconds
+    millis_t _reverseDriveTime;                             // Cumulative reverse drive time, in milliseconds
+    millis_t _driveSampleTime;                              // Last drive time sample timestamp, in milliseconds
     bool _needsUpdate;                                      // Stale flag for handle updates
     Vector<AstroActivationHandle *> _handles;               // Activation handles array
     AstroSingleMeasurement _contPowerUsage;                 // Continuous power draw
+    // Keep the activation signal alive while parent attachments detach.
+    Signal<AstroActuator *, ASTRO_ACTUATOR_SIGNAL_SLOTS> _activateSignal; // Activation update signal
     AstroAttachment _parentRail;                            // Parent power rail attachment
     AstroAttachment _parentMount;                           // Parent mount attachment
-    Signal<AstroActuator *, ASTRO_ACTUATOR_SIGNAL_SLOTS> _activateSignal; // Activation update signal
 
     virtual AstroData *allocateData() const override;
     virtual void saveToData(AstroData *dataOut) override;

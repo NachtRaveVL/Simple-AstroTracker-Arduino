@@ -78,7 +78,7 @@ public:
 
     virtual void setPowerUnits(Astro_UnitsType powerUnits) override;
 
-    inline int getActiveCount() { return _activeCount; }
+    int getActiveCount();
 
 protected:
     int _activeCount;                                       // Current active count
@@ -127,6 +127,7 @@ protected:
     void handleActivation(AstroActuator *actuator);
     friend class AstroRail;
 
+    float getCurrentPowerUsage(bool poll);
     void handlePower(const AstroMeasurement *measurement);
 };
 

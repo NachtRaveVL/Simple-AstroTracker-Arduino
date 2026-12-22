@@ -155,8 +155,172 @@ static void testCoverIdleAccounting()
     assert(cover.isFaulted() && !motor->isEnabled() && std::fabs(cover.getPosition() - 0.3f) < 0.001f);
     hostUseRealMillis();
 }
+static void testCoverDirectionalAccounting()
+{
+    hostSetMillis(500);
+    Astruino controller;
+    controller.init();
+    auto mount = controller.addMount(Astro_MountType_Equatorial);
+    auto motor = controller.addCoverMotorRelay(8, 9);
+    assert(mount && motor);
+    auto &cover = mount->getMountCover();
+    cover.setActuator(motor);
+    cover.setPosition(0.5f);
+    cover.setTravelRate(0.1f);
+    motor->setEnableMode(Astro_EnableMode_Lowest);
+    cover.open();
+    cover.update();
+    motor->update();
+    // An ordinary higher-priority close command runs for one second.
+    auto close = motor->enableActuator(Astro_DirectionMode_Reverse, 1.0f, 1000);
+    motor->update();
+    hostAdvanceMillis(1000);
+    motor->update();
+    assert(close.isDone() && motor->getDriveIntensity() > 0.0f);
+    hostAdvanceMillis(1000);
+    cover.update();
+    // One second in each direction leaves the cover at its original position.
+    assert(std::fabs(cover.getPosition() - 0.5f) < 0.001f);
+    cover.stop();
+    motor->update();
+    hostUseRealMillis();
+}
+
+static void testMeasuredAxisLimit()
+{
+    hostSetMillis(500);
+    Astruino controller;
+    controller.init();
+    auto mount = controller.addMount(Astro_MountType_SingleAxis);
+    struct State {
+        double position;                                    // Reported axis position, in degrees
+        int stops;                                          // Number of driver stop requests
+
+        State() : position(0.0), stops(0) { ; }
+    } state;
+    auto driver = controller.addCallbackAxisDriver(
+        [](void *, double) {},
+        [](void *context) { ++static_cast<State *>(context)->stops; },
+        &state);
+    assert(mount && driver);
+    driver->setPositionCallback([](void *context, double *position) {
+        *position = static_cast<State *>(context)->position;
+        return true;
+    });
+    mount->setAxisDriver(0, driver);
+    mount->setAxisLimits(0, -10.0, 10.0);
+    mount->unpark();
+    mount->track();
+    mount->update();
+    assert(!mount->isLimitHit() && state.stops == 0);
+    // A measured endpoint is within the initial limit, then the configured
+    // travel range is reduced to reflect the new installation.
+    state.position = 8.0;
+    hostAdvanceMillis(100);
+    mount->update();
+    mount->setAxisLimits(0, -5.0, 5.0);
+    assert(mount->isLimitHit() && state.stops == 1);
+    hostAdvanceMillis(100);
+    mount->update();
+    assert(state.stops == 1);
+    hostUseRealMillis();
+}
+
+// Normal runtime regression: a running load must retain its rail allocation.
+static void testRailSchedulingAndRates()
+{
+    hostSetMillis(500);
+    Astruino controller;
+    controller.init();
+    auto a = controller.addCoverMotorRelay(5, 6);
+    auto b = controller.addCoverMotorRelay(7, 8);
+    auto simple = controller.addSimplePowerRail(Astro_RailType_DC12V, 1);
+    auto regulated = controller.addRegulatedPowerRail(Astro_RailType_DC12V, 100.0f);
+    assert(a && b && simple && regulated);
+    a->setParentRail(simple);
+    b->setParentRail(simple);
+    a->setEnableMode(Astro_EnableMode_InOrder);
+    b->setEnableMode(Astro_EnableMode_InOrder);
+    auto first = a->AstroActuator::enableActuator(Astro_DirectionMode_Forward, 1.0f, 100);
+    auto second = b->AstroActuator::enableActuator(Astro_DirectionMode_Forward, 1.0f, 100);
+    for (int i = 0; i < 5; ++i) {
+        a->update(); b->update();
+        assert(a->isEnabled() && !b->isEnabled() && simple->getActiveCount() == 1);
+        hostAdvanceMillis(20);
+    }
+    a->update(); b->update();
+    assert(!a->isEnabled() && b->isEnabled() && simple->getActiveCount() == 1);
+    second.unset(); b->update();
+    assert(simple->getActiveCount() == 0);
+
+    a->setContinuousPowerUsage(AstroSingleMeasurement(60.0f, Astro_UnitsType_Power_Wattage));
+    b->setContinuousPowerUsage(AstroSingleMeasurement(60.0f, Astro_UnitsType_Power_Wattage));
+    regulated->setPowerUnits(Astro_UnitsType_Power_Wattage);
+    a->setParentRail(regulated);
+    b->setParentRail(regulated);
+    first = a->AstroActuator::enableActuator(Astro_DirectionMode_Forward, 1.0f, 100);
+    second = b->AstroActuator::enableActuator(Astro_DirectionMode_Forward, 1.0f, 100);
+    for (int i = 0; i < 5; ++i) {
+        a->update(); b->update();
+        assert(a->isEnabled() && !b->isEnabled());
+        assert(regulated->getCapacity() > 0.5f && regulated->getCapacity() < 1.0f);
+        hostAdvanceMillis(20);
+    }
+    a->update(); b->update();
+    assert(!a->isEnabled() && b->isEnabled());
+    second.unset(); b->update();
+
+    AstroActuatorAttachment attachment(nullptr, 0);
+    attachment.setObject(a);
+    attachment.setRateMultiplier(0.5f);
+    attachment.setupActivation(Astro_DirectionMode_Forward, 1.0f, (millis_t)-1);
+    assert(attachment.getTimeLeft() == (millis_t)-1);
+    attachment.setupActivation(Astro_DirectionMode_Forward, 1.0f, 100);
+    assert(attachment.getTimeLeft() == 50);
+    attachment.enableActivation();
+    a->update();
+    assert(a->isEnabled());
+    hostAdvanceMillis(50);
+    a->update();
+    assert(!a->isEnabled());
+
+    attachment.setupActivation(Astro_DirectionMode_Forward, 1.0f, (millis_t)-1);
+    attachment.enableActivation(); a->update();
+    assert(a->isEnabled());
+    attachment.setObject(b);
+    a->update();
+    assert(!a->isEnabled());
+    attachment.enableActivation(); b->update();
+    assert(b->isEnabled());
+    // A negligible residual from rate calculations is effectively zero,
+    // including for an unlimited binary activation.
+    attachment.setRateMultiplier(FLT_EPSILON * 0.5f);
+    b->update();
+    assert(!b->isEnabled() && attachment.getTimeLeft() == 0);
+    attachment.setRateMultiplier(0.5f);
+    attachment.enableActivation(); b->update();
+    assert(b->isEnabled());
+    attachment.setRateMultiplier(0.0f);
+    b->update();
+    assert(!b->isEnabled());
+
+    auto running = a->AstroActuator::enableActuator(Astro_DirectionMode_Forward, 1.0f, (millis_t)-1);
+    a->update();
+    assert(a->isEnabled());
+    running = AstroActivation(Astro_DirectionMode_Stop, 0.0f, 50, Astro_ActivationFlags_None);
+    a->update();
+    assert(!a->isEnabled());
+    hostAdvanceMillis(50); a->update();
+    assert(running.isDone());
+
+    hostUseRealMillis();
+}
+
 int main()
 {
+    testRailSchedulingAndRates();
+    testCoverDirectionalAccounting();
+    testMeasuredAxisLimit();
     testActivationAccounting();
     testCoverIdleAccounting();
     testMeasurementTimeout();

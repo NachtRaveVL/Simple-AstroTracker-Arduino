@@ -55,8 +55,9 @@ void AstroRail::update()
 
 bool AstroRail::addLinkage(AstroObject *object)
 {
+    const bool alreadyLinked = hasLinkage(object);
     if (AstroObject::addLinkage(object)) {
-        if (object->isActuatorType()) {
+        if (!alreadyLinked && object->isActuatorType()) {
             ASTRO_HARD_ASSERT(isSimpleClass() || isRegulatedClass(), SFP(AStr_Err_OperationFailure));
             if (isSimpleClass()) {
                 auto methodSlot = MethodSlot<AstroSimpleRail, AstroActuator *>((AstroSimpleRail *)this, &AstroSimpleRail::handleActivation);
@@ -74,7 +75,7 @@ bool AstroRail::addLinkage(AstroObject *object)
 bool AstroRail::removeLinkage(AstroObject *object)
 {
     if (AstroObject::removeLinkage(object)) {
-        if (((AstroObject *)object)->isActuatorType()) {
+        if (!hasLinkage(object) && object->isActuatorType()) {
             ASTRO_HARD_ASSERT(isSimpleClass() || isRegulatedClass(), SFP(AStr_Err_OperationFailure));
             if (isSimpleClass()) {
                 auto methodSlot = MethodSlot<AstroSimpleRail, AstroActuator *>((AstroSimpleRail *)this, &AstroSimpleRail::handleActivation);
@@ -136,14 +137,27 @@ AstroSimpleRail::AstroSimpleRail(const AstroSimpleRailData *dataIn)
 
 bool AstroSimpleRail::canActivate(AstroActuator *actuator)
 {
-    (void)actuator;
-    return _activeCount < _maxActiveAtOnce;
+    const int count = getActiveCount();
+    if (_maxActiveAtOnce <= 0) { return false; }
+    return actuator && actuator->isEnabled() && hasLinkage(actuator)
+        ? count <= _maxActiveAtOnce : count < _maxActiveAtOnce;
 }
 
 float AstroSimpleRail::getCapacity(bool poll)
 {
     (void)poll;
-    return _activeCount / (float)_maxActiveAtOnce;
+    return _maxActiveAtOnce > 0 ? getActiveCount() / (float)_maxActiveAtOnce : 1.0f;
+}
+
+int AstroSimpleRail::getActiveCount()
+{
+    int count = 0;
+    auto links = getLinkages();
+    for (int i = 0; links.second && i < links.first && links.second[i].first; ++i) {
+        auto object = links.second[i].first;
+        if (object->isActuatorType() && static_cast<AstroActuator *>(object)->isEnabled()) { ++count; }
+    }
+    return count;
 }
 
 void AstroSimpleRail::setPowerUnits(Astro_UnitsType powerUnits)
@@ -162,13 +176,9 @@ void AstroSimpleRail::saveToData(AstroData *dataOut)
 
 void AstroSimpleRail::handleActivation(AstroActuator *actuator)
 {
-    bool activeCountBefore = _activeCount;
-
-    if (actuator->isEnabled()) {
-        _activeCount++;
-    } else {
-        _activeCount--;
-    }
+    (void)actuator;
+    const int activeCountBefore = _activeCount;
+    _activeCount = getActiveCount();
 
     if (_activeCount < activeCountBefore) {
         #ifdef ASTRO_USE_MULTITASKING
@@ -220,15 +230,35 @@ SharedPtr<AstroObjInterface> AstroRegulatedRail::getSharedPtrFor(const AstroObjI
 
 bool AstroRegulatedRail::canActivate(AstroActuator *actuator)
 {
-    if (_limitTrigger.isTriggered()) { return false; }
-    AstroSingleMeasurement powerReq = actuator->getContinuousPowerUsage().asUnits(getPowerUnits(), getRailVoltage());
-    return _powerUsage.getMeasurementValue(true) + powerReq.value < (ASTRO_RAILS_FRACTION_SATURATED * _maxPower) - FLT_EPSILON;
+    if (!actuator || _limitTrigger.isTriggered() || (!isfinite(_maxPower) || _maxPower < 0.0f || isFPEqual(_maxPower, 0.0f))) { return false; }
+    float power = getCurrentPowerUsage(true);
+    if (!(actuator->isEnabled() && hasLinkage(actuator))) {
+        power += actuator->getContinuousPowerUsage().asUnits(getPowerUnits(), getRailVoltage()).value;
+    }
+    return power < (ASTRO_RAILS_FRACTION_SATURATED * _maxPower) - FLT_EPSILON;
 }
 
 float AstroRegulatedRail::getCapacity(bool poll)
 {
-    if (_limitTrigger.isTriggered(poll)) { return 1.0f; }
-    return _powerUsage.getMeasurementValue(poll) / (ASTRO_RAILS_FRACTION_SATURATED * _maxPower);
+    if (_limitTrigger.isTriggered(poll) || (!isfinite(_maxPower) || _maxPower < 0.0f || isFPEqual(_maxPower, 0.0f))) { return 1.0f; }
+    return getCurrentPowerUsage(poll) / (ASTRO_RAILS_FRACTION_SATURATED * _maxPower);
+}
+
+float AstroRegulatedRail::getCurrentPowerUsage(bool poll)
+{
+    if (_powerUsage.isSet()) { return _powerUsage.getMeasurementValue(poll); }
+    float power = 0.0f;
+    auto links = getLinkages();
+    for (int i = 0; links.second && i < links.first && links.second[i].first; ++i) {
+        auto object = links.second[i].first;
+        if (object->isActuatorType()) {
+            auto actuator = static_cast<AstroActuator *>(object);
+            if (actuator->isEnabled()) {
+                power += actuator->getContinuousPowerUsage().asUnits(getPowerUnits(), getRailVoltage()).value;
+            }
+        }
+    }
+    return power;
 }
 
 void AstroRegulatedRail::setPowerUnits(Astro_UnitsType powerUnits)
@@ -266,17 +296,11 @@ void AstroRegulatedRail::saveToData(AstroData *dataOut)
 
 void AstroRegulatedRail::handleActivation(AstroActuator *actuator)
 {
-    if (!getPowerUsageSensor(true) && actuator) {
-        auto powerReq = actuator->getContinuousPowerUsage().asUnits(getPowerUnits(), getRailVoltage());
-        auto powerUsage = getPowerUsageSensorAttachment().getMeasurement(true);
-        bool enabled = actuator->isEnabled();
-
-        if (enabled) {
-            powerUsage.value += powerReq.value;
-        } else {
-            powerUsage.value -= powerReq.value;
-        }
-
+    if (!_powerUsage.isSet() && actuator) {
+        const bool enabled = actuator->isEnabled();
+        auto powerUsage = getPowerUsageSensorAttachment().getMeasurement();
+        powerUsage.value = getCurrentPowerUsage(false);
+        powerUsage.units = getPowerUnits();
         getPowerUsageSensorAttachment().setMeasurement(powerUsage);
 
         if (!enabled) {

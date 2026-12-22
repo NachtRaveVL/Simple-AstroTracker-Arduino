@@ -9,20 +9,21 @@ AstroCover::AstroCover(AstroObjInterface *parent)
     : AstroSubObject(parent), _position(0.0f), _target(0.0f), _travelRate(ASTRO_COVER_TRAVEL_RATE),
       _travelTimeout(ASTRO_COVER_TRAVEL_TIMEOUT_SECS), _travelElapsed(0.0),
       _openLimitActive(false), _closedLimitActive(false), _faulted(false),
-      _actuator(parent ? parent : this), _openSensor(parent ? parent : this), _closedSensor(parent ? parent : this), _lastUpdate(millis()), _lastActuatorTime(0)
+      _actuator(parent ? parent : this), _openSensor(parent ? parent : this), _closedSensor(parent ? parent : this),
+      _lastUpdate(millis()), _lastForwardTime(0), _lastReverseTime(0), _sampledActuator(nullptr)
 { ; }
 
 void AstroCover::open()
 {
     if (_faulted) { return; }
-    if (!isFPEqual(_target, 1.0f)) { _travelElapsed = 0.0; _lastUpdate = millis(); _lastActuatorTime = _actuator.getTimeActive(); }
+    if (!isFPEqual(_target, 1.0f)) { _travelElapsed = 0.0; _lastUpdate = millis(); resetDriveSample(); }
     _target = 1.0f;
 }
 
 void AstroCover::close()
 {
     if (_faulted) { return; }
-    if (!isFPEqual(_target, 0.0f)) { _travelElapsed = 0.0; _lastUpdate = millis(); _lastActuatorTime = _actuator.getTimeActive(); }
+    if (!isFPEqual(_target, 0.0f)) { _travelElapsed = 0.0; _lastUpdate = millis(); resetDriveSample(); }
     _target = 0.0f;
 }
 
@@ -48,6 +49,7 @@ void AstroCover::setPosition(float position)
     _position = constrain(position, 0.0f, 1.0f);
     _target = _position;
     _travelElapsed = 0.0;
+    resetDriveSample();
 }
 
 void AstroCover::clearFault()
@@ -55,6 +57,7 @@ void AstroCover::clearFault()
     _faulted = false;
     _travelElapsed = 0.0;
     _lastUpdate = millis();
+    resetDriveSample();
 }
 
 bool AstroCover::isOpen() const
@@ -95,16 +98,32 @@ void AstroCover::applyActuatorPower(float power)
     _actuator.enableActivation();
 }
 
+void AstroCover::resetDriveSample()
+{
+    auto actuator = _actuator.get();
+    _sampledActuator = actuator;
+    _lastForwardTime = actuator ? actuator->getDriveTime(true) : 0;
+    _lastReverseTime = actuator ? actuator->getDriveTime(false) : 0;
+}
+
 void AstroCover::update()
 {
     const millis_t now = millis();
     const double elapsedSeconds = (double)(now - _lastUpdate) / 1000.0;
     _lastUpdate = now;
-    // Sample the handle before issuing a new command: queued or unpowered time
-    // is not movement. Keep wall time separately for the safety timeout.
-    const millis_t actuatorTime = _actuator.getTimeActive();
-    const millis_t activeDelta = actuatorTime - _lastActuatorTime;
-    _lastActuatorTime = actuatorTime;
+    // Sample the actual output before issuing another request. A queued
+    // handle does not imply movement, nor does an opposing drive.
+    double driveSeconds = 0.0;
+    auto actuator = _actuator.get();
+    if (actuator && actuator == _sampledActuator) {
+        const millis_t forward = actuator->getDriveTime(true);
+        const millis_t reverse = actuator->getDriveTime(false);
+        driveSeconds = ((double)(millis_t)(forward - _lastForwardTime) -
+                        (double)(millis_t)(reverse - _lastReverseTime)) / 1000.0;
+        driveSeconds = constrain(driveSeconds, -elapsedSeconds, elapsedSeconds);
+        _lastForwardTime = forward;
+        _lastReverseTime = reverse;
+    } else { resetDriveSample(); }
 
     bool openLimit = false;
     bool closedLimit = false;
@@ -143,21 +162,12 @@ void AstroCover::update()
         return;
     }
 
-    double movementSeconds = elapsedSeconds;
-    if (_actuator.isSet()) {
-        const float drive = _actuator.getActiveDriveIntensity();
-        // Do not credit another request's opposite drive or a preceding cover
-        // command. An off output can still have accrued drive before stopping.
-        movementSeconds = isFPEqual(_actuator.getSetupDriveIntensity(), direction) &&
-                          drive * direction >= -FLT_EPSILON
-            ? min(elapsedSeconds, (double)activeDelta / 1000.0) : 0.0;
-    }
+    const double movementSeconds = _actuator.isSet() ? driveSeconds : elapsedSeconds * direction;
     applyActuatorPower(direction);
-    if (_travelRate <= 0.0f || movementSeconds <= 0.0) { return; }
+    if (_travelRate < 0.0f || isFPEqual(_travelRate, 0.0f) || isFPEqual(movementSeconds, 0.0)) { return; }
 
     const float step = _travelRate * movementSeconds;
-    if (direction > 0.0f) { _position = min(_target, _position + step); }
-    else { _position = max(_target, _position - step); }
+    _position = constrain(_position + step, 0.0f, 1.0f);
 
     if (isFPEqual(_target, _position)) {
         _position = _target;

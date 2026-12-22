@@ -33,14 +33,16 @@ AstroActuator *newActuatorObjectFromData(const AstroActuatorData *dataIn)
 
 AstroActuator::AstroActuator(Astro_ActuatorType actuatorType, aposi_t positionIndex, int classTypeIn)
     : AstroObject(AstroIdentity(actuatorType, positionIndex)), classType(static_cast<decltype(Base)>(classTypeIn)),
-      _enabled(false), _actuatorType(actuatorType), _enableMode(Astro_EnableMode_Highest), _power(0.0f), _needsUpdate(false),
+      _enabled(false), _actuatorType(actuatorType), _enableMode(Astro_EnableMode_Highest), _power(0.0f),
+      _forwardDriveTime(0), _reverseDriveTime(0), _driveSampleTime(millis()), _needsUpdate(false),
       _contPowerUsage(), _parentRail(this), _parentMount(this)
 { ; }
 
 AstroActuator::AstroActuator(const AstroActuatorData *dataIn)
     : AstroObject(dataIn), classType(dataIn ? static_cast<decltype(Base)>(dataIn->id.object.classType) : Unknown),
       _enabled(false), _actuatorType(dataIn ? (Astro_ActuatorType)dataIn->id.object.objType : Astro_ActuatorType_Undefined),
-      _enableMode(dataIn ? dataIn->enableMode : Astro_EnableMode_Highest), _power(0.0f), _needsUpdate(false),
+      _enableMode(dataIn ? dataIn->enableMode : Astro_EnableMode_Highest), _power(0.0f),
+      _forwardDriveTime(0), _reverseDriveTime(0), _driveSampleTime(millis()), _needsUpdate(false),
       _contPowerUsage(), _parentRail(this), _parentMount(this)
 {
     if (dataIn) {
@@ -118,8 +120,18 @@ void AstroActuator::handleActivation()
     #endif
 }
 
+millis_t AstroActuator::getDriveTime(bool forward) const
+{
+    const bool driving = _enabled && (forward ? _power > FLT_EPSILON : _power < -FLT_EPSILON);
+    return (forward ? _forwardDriveTime : _reverseDriveTime) + (driving ? millis() - _driveSampleTime : 0);
+}
+
 void AstroActuator::update()
 {
+    const millis_t driveNow = millis();
+    if (_enabled && _power > FLT_EPSILON) { _forwardDriveTime += driveNow - _driveSampleTime; }
+    else if (_enabled && _power < -FLT_EPSILON) { _reverseDriveTime += driveNow - _driveSampleTime; }
+    _driveSampleTime = driveNow;
     AstroObject::update();
 
     _parentRail.resolve();

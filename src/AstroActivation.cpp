@@ -35,6 +35,14 @@ AstroActivationHandle &AstroActivationHandle::operator=(SharedPtr<AstroActuator>
     return *this;
 }
 
+AstroActivationHandle &AstroActivationHandle::operator=(const AstroActivation &activationIn)
+{
+    if (isActive()) { elapseTo(); }
+    activation = activationIn;
+    if (actuator) { actuator->setNeedsUpdate(); }
+    return *this;
+}
+
 void AstroActivationHandle::unset()
 {
     if (isActive()) { elapseTo(); }

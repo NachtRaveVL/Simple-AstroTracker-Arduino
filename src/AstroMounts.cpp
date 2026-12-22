@@ -84,6 +84,7 @@ void AstroMount::setAxisLimits(uint8_t axisIndex, double minimumDegrees, double 
     axis->limitsEnabled = true;
     _limitHit = (_primaryAxis.limitsEnabled && !_primaryAxis.withinLimits(_primaryAxis.positionDegrees)) ||
                 (_secondaryAxis.limitsEnabled && !_secondaryAxis.withinLimits(_secondaryAxis.positionDegrees));
+    if (_limitHit) { stopForAxisFault(); }
 }
 
 void AstroMount::clearAxisLimits(uint8_t axisIndex)
@@ -104,8 +105,12 @@ void AstroMount::setParkPosition(double primaryDegrees, double secondaryDegrees)
 
 void AstroMount::setAxisDriver(uint8_t axisIndex, SharedPtr<AstroAxisDriver> driver)
 {
-    if (axisIndex == 0) { _primaryDriver.setObject(driver); }
-    else if (axisIndex == 1) { _secondaryDriver.setObject(driver); }
+    if (axisIndex > 1) { return; }
+    auto previous = getAxisDriver(axisIndex);
+    if (previous == driver) { return; }
+    if (previous) { previous->stop(); }
+    if (axisIndex == 0) { _primaryAxis.feedbackSeen = false; _primaryDriver.setObject(driver); }
+    else { _secondaryAxis.feedbackSeen = false; _secondaryDriver.setObject(driver); }
 }
 
 SharedPtr<AstroAxisDriver> AstroMount::getAxisDriver(uint8_t axisIndex) const
@@ -161,8 +166,7 @@ bool AstroMount::applyAxisTarget(uint8_t axisIndex, double targetDegrees)
 
     if (axis->limitsEnabled && !axis->withinLimits(targetDegrees)) {
         targetDegrees = targetDegrees < axis->minimumDegrees ? axis->minimumDegrees : axis->maximumDegrees;
-        _limitHit = true;
-        _tracking = false;
+        stopForAxisFault();
     }
 
     axis->targetDegrees = targetDegrees;
@@ -214,16 +218,29 @@ bool AstroMount::updateAxisPosition(uint8_t axisIndex)
     if (!axis || !driver) { return false; }
 
     double positionDegrees = 0.0;
-    if (!driver->getPositionDegrees(&positionDegrees)) { return false; }
+    if (!driver->getPositionDegrees(&positionDegrees)) {
+        if (axis->feedbackSeen) { stopForAxisFault(); return true; }
+        return false; // An explicitly open-loop driver may use estimated position.
+    }
+    axis->feedbackSeen = true;
 
     setAxisPosition(axisIndex, positionDegrees);
     if (axis->limitsEnabled && !axis->withinLimits(axis->positionDegrees)) {
-        _limitHit = true;
-        _tracking = false;
-        _parking = false;
-        _parked = false;
+        stopForAxisFault();
     }
     return true;
+}
+
+void AstroMount::stopForAxisFault()
+{
+    _limitHit = true;
+    _tracking = false;
+    _parking = false;
+    _parked = false;
+    for (uint8_t axis = 0; axis < 2; ++axis) {
+        auto driver = getAxisDriver(axis);
+        if (driver) { driver->stop(); }
+    }
 }
 
 void AstroMount::moveAxis(AstroAxisState *axis, double elapsedSeconds, bool wrappedAxis)
@@ -269,6 +286,7 @@ void AstroMount::update()
     }
 
     bool primaryFeedback = updateAxisPosition(0);
+    if (_limitHit) { return; }
     bool secondaryFeedback = _mountType == Astro_MountType_SingleAxis ? true : updateAxisPosition(1);
     if (_limitHit) { return; }
 

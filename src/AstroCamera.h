@@ -30,7 +30,7 @@ public:
     void setTravelRate(float fractionPerSecond);
     void setTravelTimeout(double seconds);
     void setPosition(float position);
-    template<class U> inline void setActuator(U actuator) { _actuator.setObject(actuator); }
+    template<class U> inline void setActuator(U actuator) { _actuator.setObject(actuator); resetDriveSample(); }
     template<class U> inline void setOpenSensor(U sensor) { _openSensor.setObject(sensor); _openLimitActive = false; }
     template<class U> inline void setClosedSensor(U sensor) { _closedSensor.setObject(sensor); _closedLimitActive = false; }
     void clearFault();
@@ -56,8 +56,11 @@ protected:
     AstroSensorAttachment _openSensor;                      // Optional open-limit sensor attachment
     AstroSensorAttachment _closedSensor;                    // Optional closed-limit sensor attachment
     millis_t _lastUpdate;                                   // Last update time, in milliseconds
-    millis_t _lastActuatorTime;                             // Last sampled cumulative activation time
+    millis_t _lastForwardTime;                              // Last sampled forward drive time, in milliseconds
+    millis_t _lastReverseTime;                              // Last sampled reverse drive time, in milliseconds
+    const AstroActuator *_sampledActuator;                  // Last sampled actuator (weak)
 
+    void resetDriveSample();
     bool pollLimitSensor(AstroSensorAttachment &sensor, bool *activeOut);
     void applyActuatorPower(float power);
 };

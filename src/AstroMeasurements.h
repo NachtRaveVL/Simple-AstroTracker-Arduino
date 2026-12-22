@@ -123,7 +123,7 @@ struct AstroDoubleMeasurement : public AstroMeasurement {
 
     void saveToData(AstroMeasurementData *dataOut, uint8_t measurementRow = 0, unsigned int additionalDecPlaces = 0) const;
 
-    inline AstroSingleMeasurement getAsSingleMeasurement(uint8_t measurementRow) { return AstroSingleMeasurement(value[measurementRow], units[measurementRow], timestamp, frame); }
+    inline AstroSingleMeasurement getAsSingleMeasurement(uint8_t measurementRow) { return measurementRow < 2 ? AstroSingleMeasurement(value[measurementRow], units[measurementRow], timestamp, frame) : AstroSingleMeasurement(0.0f, Astro_UnitsType_Undefined, 0, 0); }
 };
 
 // Triple Value Sensor Data Measurement
@@ -144,8 +144,8 @@ struct AstroTripleMeasurement : public AstroMeasurement {
 
     void saveToData(AstroMeasurementData *dataOut, uint8_t measurementRow = 0, unsigned int additionalDecPlaces = 0) const;
 
-    inline AstroSingleMeasurement getAsSingleMeasurement(uint8_t measurementRow) { return AstroSingleMeasurement(value[measurementRow], units[measurementRow], timestamp, frame); }
-    inline AstroDoubleMeasurement getAsDoubleMeasurement(uint8_t measurementRow1, uint8_t measurementRow2) { return AstroDoubleMeasurement(value[measurementRow1], units[measurementRow1], value[measurementRow2], units[measurementRow2], timestamp, frame); }
+    inline AstroSingleMeasurement getAsSingleMeasurement(uint8_t measurementRow) { return measurementRow < 3 ? AstroSingleMeasurement(value[measurementRow], units[measurementRow], timestamp, frame) : AstroSingleMeasurement(0.0f, Astro_UnitsType_Undefined, 0, 0); }
+    inline AstroDoubleMeasurement getAsDoubleMeasurement(uint8_t measurementRow1, uint8_t measurementRow2) { return measurementRow1 < 3 && measurementRow2 < 3 ? AstroDoubleMeasurement(value[measurementRow1], units[measurementRow1], value[measurementRow2], units[measurementRow2], timestamp, frame) : AstroDoubleMeasurement(0.0f, Astro_UnitsType_Undefined, 0.0f, Astro_UnitsType_Undefined, 0, 0); }
 };
 
 

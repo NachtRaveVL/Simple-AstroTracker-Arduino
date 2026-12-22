@@ -27,11 +27,12 @@ struct AstroAxisState {
     double maxRateDegreesPerSecond;                         // Maximum simulated/limited axis rate
     double minimumDegrees;                                  // Minimum allowed axis position
     double maximumDegrees;                                  // Maximum allowed axis position
+    bool feedbackSeen;                                      // Driver position feedback received flag
     bool limitsEnabled;                                     // Axis limit checking enabled
 
     AstroAxisState(double maxRate = ASTRO_MOUNT_AXIS_RATE_DEGPS)
         : positionDegrees(0.0), targetDegrees(0.0), maxRateDegreesPerSecond(maxRate),
-          minimumDegrees(0.0), maximumDegrees(0.0), limitsEnabled(false)
+          minimumDegrees(0.0), maximumDegrees(0.0), feedbackSeen(false), limitsEnabled(false)
     { ; }
 
     inline bool withinLimits(double position) const {
@@ -130,6 +131,7 @@ protected:
     void updateTarget(int64_t unixTime, double elapsedSeconds);
     bool isAtParkPosition(double toleranceDegrees = ASTRO_SCH_ALIGN_TOL_DEG) const;
     bool updateAxisPosition(uint8_t axisIndex);
+    void stopForAxisFault();
     void moveAxis(AstroAxisState *axis, double elapsedSeconds, bool wrappedAxis = false);
 
     virtual AstroData *allocateData() const override;
